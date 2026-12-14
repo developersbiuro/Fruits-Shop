@@ -806,7 +806,7 @@
   var galleryDots = document.getElementById('galleryDots');
   var galleryThumbs = document.getElementById('galleryThumbs');
   var galleryIdx = 0, galleryTimer = null, galleryInteracting = false;
-  var AUTO_SLIDE_MS = 3000;      /* auto-advance every ~3 seconds */
+  var AUTO_SLIDE_MS = 1500;      /* auto-advance every ~1.5 seconds */
   var RESUME_AFTER_MS = 4500;    /* after a touch / manual swipe, wait a few seconds, then resume */
   PHOTOS.forEach(function(photo, idx){
     var img = document.createElement('img');
@@ -833,7 +833,7 @@
     }
     galleryCaption.textContent = PHOTOS[galleryIdx].caption;
   }
-  /* Auto-slide: advance every ~3s and loop from the last photo back
+  /* Auto-slide: advance every ~1.5s and loop from the last photo back
      to the first (showPhoto wraps the index). Paused while the user
      is touching / dragging the photo; after any manual swipe, arrow
      or thumbnail tap it stays paused for a few seconds, then resumes. */
@@ -882,7 +882,7 @@
 
   /* ---------- S9 last photo: auto-slide through all memories ----------
      The final reveal photo also auto-slides: it starts on the
-     brothers-full photo, advances every ~3s through all 10 photos,
+     brothers-full photo, advances every ~1.5s through all 10 photos,
      loops back to the first, pauses while touched/dragged, and
      resumes a few seconds after a manual swipe. */
   var revealPhoto = document.getElementById('revealPhoto');
