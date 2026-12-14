@@ -1014,13 +1014,12 @@
      button) starts it instead. A blocked-autoplay rejection is NOT
      treated as a media failure, so it never triggers the fallback.
 
-     Start point: the song begins at ~4.5s, right at the
-     "Go shawty, it's your birthday" line, and loops back to that
-     same point (not to 0) when the preview ends.
+     Start point: the song begins at the very beginning (0s) and
+     loops back to 0 when the preview ends.
      Only if the audio element itself fails to load do we fall back
      to a hidden YouTube embed (1px, opacity-0, offscreen holder),
-     also starting at that line. */
-  var START_AT = 4.5;
+     also starting from 0. */
+  var START_AT = 0;
   var VIDEO_ID = '5qm8PH4xAss';
   var bgSong = document.getElementById('bgSong');
   var songPlaying = false, fallbackUsed = false, seekedToStart = false;
@@ -1072,7 +1071,7 @@
     });
     bgSong.addEventListener('playing', function(){ songPlaying = true; });
     bgSong.addEventListener('pause', function(){ songPlaying = false; });
-    /* Loop back to the "it's your birthday" line, not to 0. */
+    /* Loop back to the very beginning (0s). */
     bgSong.addEventListener('ended', function(){
       songPlaying = false;
       seekToStart();
