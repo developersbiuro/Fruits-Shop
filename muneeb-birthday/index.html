@@ -242,9 +242,16 @@
   .thumbs button.on{ border-color:var(--gold); opacity:1; }
   .thumbs img{ width:100%; height:100%; object-fit:cover; object-position:50% 15%; display:block; }
 
-  /* background song: hidden offscreen, never shown */
-  .yt-bg{ position:fixed; left:-9999px; top:-9999px; width:320px; height:180px;
-    opacity:0; pointer-events:none; overflow:hidden; }
+  /* Background song: invisible to the eye but kept INSIDE the viewport.
+     Fully hidden/offscreen players (display:none, left:-9999px,
+     opacity:0) get paused/throttled by browsers and YouTube, which is
+     why the song never played on the hosted link. A 200x113 player
+     scaled to 1% at the bottom-right corner, nearly transparent and
+     behind the screens, stays "visible" to the player while Muneeb
+     never sees it. */
+  .yt-bg{ position:fixed; right:0; bottom:0; width:200px; height:113px;
+    transform:scale(0.01); transform-origin:bottom right;
+    opacity:0.01; pointer-events:none; overflow:hidden; z-index:0; }
   .yt-bg iframe{ width:100%; height:100%; border:0; display:block; }
 
   /* small phones: 360px and 320px widths */
@@ -1009,17 +1016,21 @@
      chorus instead, so it is only a last-resort fallback if the
      YouTube iframe fails to load.)
 
-     Autoplay: the embed autoplays muted, which browsers allow on
-     page open. We try unmuting (volume 100 via the postMessage JS
-     API) shortly after load, and again on the first tap anywhere /
-     the Start button, which always unmutes and plays. Loop is via
-     loop=1 + playlist=<same video>. */
+     Autoplay: the embed autoplays muted on page open, which browsers
+     allow. Unmuting that already-running muted player from script is
+     often blocked (and can pause it), so instead the FIRST tap
+     anywhere / the Start button recreates the iframe fresh, inside
+     the tap handler, with mute=0 — the user-gesture chain lets that
+     new player start with sound at start=40. After it loads we also
+     send unMute / setVolume(100) / playVideo via the postMessage JS
+     API. Loop is via loop=1 + playlist=<same video>, plus the
+     seek-back-to-40 handler below. */
   var VIDEO_ID = '5qm8PH4xAss';
   var START_AT = 40;
   var bgSong = document.getElementById('bgSong');
   var ytFrame = null, ytLoaded = false, ytReady = false;
   var fallbackUsed = false, fallbackTimer = null, audioPlaying = false;
-  var lastLoopSeekAt = 0;
+  var lastLoopSeekAt = 0, gestureStarted = false;
 
   function ytCommand(func, args) {
     if (!ytFrame || !ytFrame.contentWindow) return;
@@ -1044,38 +1055,62 @@
     ytCommand('setVolume', [100]);
     ytCommand('playVideo');
   }
-  /* Called by the Start button and the first-tap handlers. */
-  function startSong() { unmuteAndPlay(); }
+  /* Called by the Start button and the first-tap handlers. The first
+     call happens inside a real user gesture, so it recreates the
+     player fresh with sound on (mute=0); later calls just make sure
+     the running player is unmuted and playing. */
+  function startSong() {
+    if (fallbackUsed) { playFallbackAudio(); return; }
+    if (!gestureStarted) {
+      gestureStarted = true;
+      createYouTubePlayer(false);
+      return;
+    }
+    unmuteAndPlay();
+  }
 
-  function createYouTubePlayer() {
-    if (ytFrame) return;
-    ytFrame = document.createElement('iframe');
-    ytFrame.src = 'https://www.youtube-nocookie.com/embed/' + VIDEO_ID +
-      '?autoplay=1&mute=1&start=' + START_AT +
+  function ytSrc(muted) {
+    return 'https://www.youtube.com/embed/' + VIDEO_ID +
+      '?autoplay=1&mute=' + (muted ? '1' : '0') + '&start=' + START_AT +
       '&playsinline=1&controls=0&disablekb=1&fs=0&iv_load_policy=3' +
       '&rel=0&modestbranding=1&enablejsapi=1' +
       '&loop=1&playlist=' + VIDEO_ID;
-    ytFrame.title = 'Background song';
-    ytFrame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
-    ytFrame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
-    ytFrame.setAttribute('aria-hidden', 'true');
-    ytFrame.tabIndex = -1;
+  }
+
+  /* muted=true: the page-open player (muted autoplay is allowed).
+     muted=false: recreated inside the first tap so it starts audible. */
+  function createYouTubePlayer(muted) {
+    var frame = document.createElement('iframe');
+    frame.src = ytSrc(muted);
+    frame.title = 'Background song';
+    frame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
+    frame.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.tabIndex = -1;
+    ytFrame = frame;
+    ytLoaded = false;
+    ytReady = false;
     var holder = document.getElementById('ytPlayer');
     holder.innerHTML = '';
-    holder.appendChild(ytFrame);
-    ytFrame.addEventListener('load', function(){
+    holder.appendChild(frame);
+    frame.addEventListener('load', function(){
+      if (ytFrame !== frame) return;
       ytLoaded = true;
       clearTimeout(fallbackTimer);
       ytListen();
       ytCommand('playVideo');
-      /* Try to bring the sound in shortly after load; browsers that
-         block audible autoplay keep it muted until the first tap,
-         which unmutes via startSong(). */
-      setTimeout(unmuteAndPlay, 800);
-      setTimeout(unmuteAndPlay, 2500);
+      if (!muted) {
+        /* The JS API may not be listening the instant the iframe
+           loads, so repeat the unmute/play commands a couple of
+           times; they are harmless once the song is playing. */
+        unmuteAndPlay();
+        setTimeout(unmuteAndPlay, 800);
+        setTimeout(unmuteAndPlay, 2000);
+      }
     });
     /* Last resort only: if the YouTube iframe never loads, fall back
        to the Apple preview audio element. */
+    clearTimeout(fallbackTimer);
     fallbackTimer = setTimeout(function(){
       if (!ytLoaded && !ytReady) startAudioFallback();
     }, 10000);
@@ -1144,8 +1179,9 @@
     });
   }
 
-  /* Start the hidden song the moment the page/link opens. */
-  createYouTubePlayer();
+  /* Start the hidden song (muted, as browsers require) the moment the
+     page/link opens; the first tap recreates it with sound. */
+  createYouTubePlayer(true);
   window.addEventListener('load', function(){
     if (!fallbackUsed) { ytListen(); ytCommand('playVideo'); }
   });
@@ -1158,7 +1194,8 @@
     if (fallbackUsed) playFallbackAudio();
     else ytCommand('playVideo');
   });
-  /* First tap / key press anywhere unmutes and plays at full volume. */
+  /* First tap / key press anywhere recreates the player with sound
+     (see startSong); later taps just keep it unmuted and playing. */
   ['pointerdown', 'click', 'keydown'].forEach(function(ev){
     document.addEventListener(ev, function(){ startSong(); }, { passive: true });
   });
