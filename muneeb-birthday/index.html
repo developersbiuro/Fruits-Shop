@@ -248,7 +248,7 @@
     <div class="date-chip">15 &middot; DECEMBER</div>
     <p class="sub">For my younger brother &mdash; a small surprise,<br>made with love by your brother.</p>
     <button class="btn" id="startBtn" style="margin-top:20px">Tap to Start the Party</button>
-    <p class="sub" style="font-size:12px; margin-top:12px">Sound on &mdash; tap Start and the song starts playing</p>
+    <p class="sub" style="font-size:12px; margin-top:12px">Sound on &mdash; the song plays as soon as the page opens</p>
   </section>
 
   <!-- S2 ENVELOPE -->
@@ -360,7 +360,7 @@
   </section>
 
   <!-- BACKGROUND SONG (hidden, no visible player) -->
-  <audio id="bgSong" preload="auto" loop playsinline aria-hidden="true"
+  <audio id="bgSong" preload="auto" autoplay playsinline aria-hidden="true"
     src="https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview118/v4/3d/97/4b/3d974b26-0a34-5504-0e59-5aa4026b13d1/mzaf_3189639000303372013.plus.aac.p.m4a"></audio>
   <div class="yt-bg" id="ytPlayer" aria-hidden="true"></div>
 </div>
@@ -727,32 +727,59 @@
 
   /* ---------- background music: 50 Cent "In Da Club" ----------
      No visible player/card. Primary source is a direct HTML5 <audio>
-     element streaming Apple's official 30-second preview (looped).
-     A direct media file plays in the downloaded local HTML file too,
-     where a hidden YouTube iframe is blocked on Android. Playback is
-     started inside the first tap / Start tap so browsers allow sound.
-     Only if the audio element fails do we fall back to a hidden
-     YouTube embed (1px, opacity-0, offscreen holder). */
-  var START_AT = 30;
+     element streaming Apple's official 30-second preview. A direct
+     media file plays in the downloaded local HTML file too, where a
+     hidden YouTube iframe is blocked on Android.
+
+     Autoplay: playback is attempted (unmuted, full volume) the moment
+     the page opens — on DOMContentLoaded and load, again when the
+     metadata arrives, and retried on visibilitychange / focus /
+     pageshow. Some browsers block unmuted autoplay before any user
+     interaction; in that case the first tap anywhere (or the Start
+     button) starts it instead. A blocked-autoplay rejection is NOT
+     treated as a media failure, so it never triggers the fallback.
+
+     Start point: the song begins at ~4.5s, right at the
+     "Go shawty, it's your birthday" line, and loops back to that
+     same point (not to 0) when the preview ends.
+     Only if the audio element itself fails to load do we fall back
+     to a hidden YouTube embed (1px, opacity-0, offscreen holder),
+     also starting at that line. */
+  var START_AT = 4.5;
   var VIDEO_ID = '5qm8PH4xAss';
   var bgSong = document.getElementById('bgSong');
-  var songStarted = false, songPlaying = false, fallbackUsed = false;
+  var songPlaying = false, fallbackUsed = false, seekedToStart = false;
 
-  if (bgSong) {
-    bgSong.addEventListener('playing', function(){ songPlaying = true; });
-    bgSong.addEventListener('error', function(){
-      if (songStarted && !songPlaying) startYouTubeFallback();
-    }, true);
+  function seekToStart() {
+    if (!bgSong) return;
+    try {
+      if (bgSong.readyState >= 1) {
+        bgSong.currentTime = START_AT;
+        seekedToStart = true;
+      }
+    } catch (err) {}
   }
 
+  /* Attempt playback now. Safe to call repeatedly: it no-ops while
+     the song is already playing, and a browser that blocks unmuted
+     autoplay simply rejects — the next retry (or first tap) tries
+     again. */
   function startSong() {
-    if (songStarted) return;
-    songStarted = true;
     if (!bgSong) { startYouTubeFallback(); return; }
+    if (songPlaying && !bgSong.paused) return;
+    bgSong.muted = false;
+    bgSong.volume = 1;
+    if (!seekedToStart) seekToStart();
     try {
       var playPromise = bgSong.play();
       if (playPromise && playPromise.catch) {
-        playPromise.catch(function(){
+        playPromise.catch(function(err){
+          /* NotAllowedError = autoplay blocked until a tap; keep
+             waiting for the first-tap fallback. AbortError = the
+             play was interrupted by a seek; the retry events and
+             first tap will restart it. Anything else is a real
+             media failure — use the YouTube fallback. */
+          if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) return;
           if (!songPlaying) startYouTubeFallback();
         });
       }
@@ -761,12 +788,32 @@
     }
   }
 
+  if (bgSong) {
+    bgSong.muted = false;
+    bgSong.volume = 1;
+    bgSong.addEventListener('loadedmetadata', function(){
+      if (!seekedToStart) seekToStart();
+      startSong();
+    });
+    bgSong.addEventListener('playing', function(){ songPlaying = true; });
+    bgSong.addEventListener('pause', function(){ songPlaying = false; });
+    /* Loop back to the "it's your birthday" line, not to 0. */
+    bgSong.addEventListener('ended', function(){
+      songPlaying = false;
+      seekToStart();
+      startSong();
+    });
+    bgSong.addEventListener('error', function(){
+      if (!songPlaying) startYouTubeFallback();
+    }, true);
+  }
+
   function startYouTubeFallback() {
     if (fallbackUsed) return;
     fallbackUsed = true;
     var ytFrame = document.createElement('iframe');
     ytFrame.src = 'https://www.youtube-nocookie.com/embed/' + VIDEO_ID +
-      '?autoplay=1&start=' + START_AT +
+      '?autoplay=1&start=' + Math.floor(START_AT) +
       '&playsinline=1&rel=0&modestbranding=1&enablejsapi=1' +
       '&loop=1&playlist=' + VIDEO_ID;
     ytFrame.title = 'Background song';
@@ -785,8 +832,22 @@
       } catch (err) {}
     });
   }
-  /* First tap anywhere starts the song (browser autoplay-with-sound rule) */
-  ['click', 'keydown'].forEach(function(ev){
+  /* Autoplay attempt the moment the page/link opens, with retries
+     whenever the page becomes visible or regains focus. */
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startSong);
+  } else {
+    startSong();
+  }
+  window.addEventListener('load', startSong);
+  window.addEventListener('pageshow', startSong);
+  window.addEventListener('focus', startSong);
+  document.addEventListener('visibilitychange', function(){
+    if (!document.hidden) startSong();
+  });
+  /* First-tap fallback: if the browser blocked unmuted autoplay,
+     the first tap / key press anywhere starts the song. */
+  ['pointerdown', 'click', 'keydown'].forEach(function(ev){
     document.addEventListener(ev, function(){ startSong(); }, { passive: true });
   });
 
