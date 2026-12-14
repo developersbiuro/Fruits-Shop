@@ -243,9 +243,9 @@
   .thumbs img{ width:100%; height:100%; object-fit:cover; object-position:50% 15%; display:block; }
 
   /* background song: hidden offscreen, never shown */
-  .yt-bg{ position:fixed; left:-9999px; top:-9999px; width:1px; height:1px;
+  .yt-bg{ position:fixed; left:-9999px; top:-9999px; width:320px; height:180px;
     opacity:0; pointer-events:none; overflow:hidden; }
-  .yt-bg iframe{ width:1px; height:1px; border:0; display:block; }
+  .yt-bg iframe{ width:100%; height:100%; border:0; display:block; }
 
   /* small phones: 360px and 320px widths */
   @media (max-width:380px){
@@ -451,7 +451,7 @@
   </section>
 
   <!-- BACKGROUND SONG (hidden, no visible player) -->
-  <audio id="bgSong" preload="auto" autoplay playsinline aria-hidden="true"
+  <audio id="bgSong" preload="none" playsinline aria-hidden="true"
     src="https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview118/v4/3d/97/4b/3d974b26-0a34-5504-0e59-5aa4026b13d1/mzaf_3189639000303372013.plus.aac.p.m4a"></audio>
   <div class="yt-bg" id="ytPlayer" aria-hidden="true"></div>
 </div>
@@ -1001,96 +1001,59 @@
   });
 
   /* ---------- background music: 50 Cent "In Da Club" ----------
-     No visible player/card. Primary source is a direct HTML5 <audio>
-     element streaming Apple's official 30-second preview. A direct
-     media file plays in the downloaded local HTML file too, where a
-     hidden YouTube iframe is blocked on Android.
+     No visible player/card. Primary source is the official YouTube
+     music video (5qm8PH4xAss) in a hidden offscreen iframe, starting
+     at start=40 (0:40 in the official video) so it begins right at
+     the "go, go, go ... go shawty,
+     it's your birthday" intro. (The Apple 30s preview starts at the
+     chorus instead, so it is only a last-resort fallback if the
+     YouTube iframe fails to load.)
 
-     Autoplay: playback is attempted (unmuted, full volume) the moment
-     the page opens — on DOMContentLoaded and load, again when the
-     metadata arrives, and retried on visibilitychange / focus /
-     pageshow. Some browsers block unmuted autoplay before any user
-     interaction; in that case the first tap anywhere (or the Start
-     button) starts it instead. A blocked-autoplay rejection is NOT
-     treated as a media failure, so it never triggers the fallback.
-
-     Start point: the song begins at 1.5s, right where the
-     "go, go, go ... go shawty, it's your birthday" intro chant
-     kicks in, and loops back to that same point when the preview
-     ends.
-     Only if the audio element itself fails to load do we fall back
-     to a hidden YouTube embed (1px, opacity-0, offscreen holder),
-     starting at the same line (start=1). */
-  var START_AT = 1.5;
+     Autoplay: the embed autoplays muted, which browsers allow on
+     page open. We try unmuting (volume 100 via the postMessage JS
+     API) shortly after load, and again on the first tap anywhere /
+     the Start button, which always unmutes and plays. Loop is via
+     loop=1 + playlist=<same video>. */
   var VIDEO_ID = '5qm8PH4xAss';
+  var START_AT = 40;
   var bgSong = document.getElementById('bgSong');
-  var songPlaying = false, fallbackUsed = false, seekedToStart = false;
+  var ytFrame = null, ytLoaded = false, ytReady = false;
+  var fallbackUsed = false, fallbackTimer = null, audioPlaying = false;
+  var lastLoopSeekAt = 0;
 
-  function seekToStart() {
-    if (!bgSong) return;
+  function ytCommand(func, args) {
+    if (!ytFrame || !ytFrame.contentWindow) return;
     try {
-      if (bgSong.readyState >= 1) {
-        bgSong.currentTime = START_AT;
-        seekedToStart = true;
-      }
+      ytFrame.contentWindow.postMessage(JSON.stringify({
+        event: 'command', func: func, args: args || []
+      }), '*');
     } catch (err) {}
   }
-
-  /* Attempt playback now. Safe to call repeatedly: it no-ops while
-     the song is already playing, and a browser that blocks unmuted
-     autoplay simply rejects — the next retry (or first tap) tries
-     again. */
-  function startSong() {
-    if (!bgSong) { startYouTubeFallback(); return; }
-    if (songPlaying && !bgSong.paused) return;
-    bgSong.muted = false;
-    bgSong.volume = 1;
-    if (!seekedToStart) seekToStart();
+  function ytListen() {
+    if (!ytFrame || !ytFrame.contentWindow) return;
     try {
-      var playPromise = bgSong.play();
-      if (playPromise && playPromise.catch) {
-        playPromise.catch(function(err){
-          /* NotAllowedError = autoplay blocked until a tap; keep
-             waiting for the first-tap fallback. AbortError = the
-             play was interrupted by a seek; the retry events and
-             first tap will restart it. Anything else is a real
-             media failure — use the YouTube fallback. */
-          if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) return;
-          if (!songPlaying) startYouTubeFallback();
-        });
-      }
-    } catch (err) {
-      startYouTubeFallback();
-    }
+      ytFrame.contentWindow.postMessage(JSON.stringify({
+        event: 'listening', id: 'bgSongPlayer', channel: 'widget'
+      }), '*');
+    } catch (err) {}
   }
-
-  if (bgSong) {
-    bgSong.muted = false;
-    bgSong.volume = 1;
-    bgSong.addEventListener('loadedmetadata', function(){
-      if (!seekedToStart) seekToStart();
-      startSong();
-    });
-    bgSong.addEventListener('playing', function(){ songPlaying = true; });
-    bgSong.addEventListener('pause', function(){ songPlaying = false; });
-    /* Loop back to the "go, go, go" intro line (1.5s). */
-    bgSong.addEventListener('ended', function(){
-      songPlaying = false;
-      seekToStart();
-      startSong();
-    });
-    bgSong.addEventListener('error', function(){
-      if (!songPlaying) startYouTubeFallback();
-    }, true);
+  function unmuteAndPlay() {
+    if (fallbackUsed) { playFallbackAudio(); return; }
+    ytListen();
+    ytCommand('unMute');
+    ytCommand('setVolume', [100]);
+    ytCommand('playVideo');
   }
+  /* Called by the Start button and the first-tap handlers. */
+  function startSong() { unmuteAndPlay(); }
 
-  function startYouTubeFallback() {
-    if (fallbackUsed) return;
-    fallbackUsed = true;
-    var ytFrame = document.createElement('iframe');
+  function createYouTubePlayer() {
+    if (ytFrame) return;
+    ytFrame = document.createElement('iframe');
     ytFrame.src = 'https://www.youtube-nocookie.com/embed/' + VIDEO_ID +
-      '?autoplay=1&start=' + Math.floor(START_AT) +
-      '&playsinline=1&rel=0&modestbranding=1&enablejsapi=1' +
+      '?autoplay=1&mute=1&start=' + START_AT +
+      '&playsinline=1&controls=0&disablekb=1&fs=0&iv_load_policy=3' +
+      '&rel=0&modestbranding=1&enablejsapi=1' +
       '&loop=1&playlist=' + VIDEO_ID;
     ytFrame.title = 'Background song';
     ytFrame.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture');
@@ -1100,29 +1063,102 @@
     var holder = document.getElementById('ytPlayer');
     holder.innerHTML = '';
     holder.appendChild(ytFrame);
-    // Nudge playback once loaded, in case autoplay is delayed.
     ytFrame.addEventListener('load', function(){
-      try {
-        ytFrame.contentWindow.postMessage(
-          JSON.stringify({ event: 'command', func: 'playVideo', args: '' }), '*');
-      } catch (err) {}
+      ytLoaded = true;
+      clearTimeout(fallbackTimer);
+      ytListen();
+      ytCommand('playVideo');
+      /* Try to bring the sound in shortly after load; browsers that
+         block audible autoplay keep it muted until the first tap,
+         which unmutes via startSong(). */
+      setTimeout(unmuteAndPlay, 800);
+      setTimeout(unmuteAndPlay, 2500);
+    });
+    /* Last resort only: if the YouTube iframe never loads, fall back
+       to the Apple preview audio element. */
+    fallbackTimer = setTimeout(function(){
+      if (!ytLoaded && !ytReady) startAudioFallback();
+    }, 10000);
+  }
+
+  /* YouTube JS API messages: onReady confirms the player is alive;
+     onError means the embed cannot play here, so use the fallback. */
+  window.addEventListener('message', function(e){
+    if (!e.origin || e.origin.indexOf('youtube') === -1) return;
+    var data = e.data;
+    if (typeof data === 'string') {
+      try { data = JSON.parse(data); } catch (err) { return; }
+    }
+    if (!data || !data.event) return;
+    if (data.event === 'onReady' || data.event === 'infoDelivery') {
+      ytReady = true;
+      clearTimeout(fallbackTimer);
+    }
+    /* Loop back to the 0:40 intro instead of the video start:
+       seek when the player reports ended (state 0), or just before
+       the duration runs out so the playlist loop never restarts
+       from 0:00. A short cooldown prevents repeated seeks. */
+    var ended = (data.event === 'onStateChange' && data.info === 0);
+    var nearEnd = false;
+    if (data.event === 'infoDelivery' && data.info) {
+      if (data.info.playerState === 0) ended = true;
+      if (data.info.duration > 0 &&
+          data.info.currentTime >= data.info.duration - 0.6) nearEnd = true;
+    }
+    if ((ended || nearEnd) && !fallbackUsed &&
+        Date.now() - lastLoopSeekAt > 3000) {
+      lastLoopSeekAt = Date.now();
+      ytCommand('seekTo', [START_AT, true]);
+      ytCommand('playVideo');
+    } else if (data.event === 'onError') {
+      if (!ytReady) startAudioFallback();
+    }
+  });
+
+  /* ---------- last-resort fallback: Apple preview audio ---------- */
+  function playFallbackAudio() {
+    if (!bgSong || (audioPlaying && !bgSong.paused)) return;
+    bgSong.muted = false;
+    bgSong.volume = 1;
+    try {
+      var playPromise = bgSong.play();
+      if (playPromise && playPromise.catch) {
+        playPromise.catch(function(){ /* blocked until first tap */ });
+      }
+    } catch (err) {}
+  }
+  function startAudioFallback() {
+    if (fallbackUsed) return;
+    fallbackUsed = true;
+    clearTimeout(fallbackTimer);
+    if (bgSong) { bgSong.preload = 'auto'; bgSong.load(); }
+    playFallbackAudio();
+  }
+  if (bgSong) {
+    bgSong.addEventListener('playing', function(){ audioPlaying = true; });
+    bgSong.addEventListener('pause', function(){ audioPlaying = false; });
+    bgSong.addEventListener('ended', function(){
+      audioPlaying = false;
+      try { bgSong.currentTime = 0; } catch (err) {}
+      playFallbackAudio();
     });
   }
-  /* Autoplay attempt the moment the page/link opens, with retries
-     whenever the page becomes visible or regains focus. */
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', startSong);
-  } else {
-    startSong();
-  }
-  window.addEventListener('load', startSong);
-  window.addEventListener('pageshow', startSong);
-  window.addEventListener('focus', startSong);
-  document.addEventListener('visibilitychange', function(){
-    if (!document.hidden) startSong();
+
+  /* Start the hidden song the moment the page/link opens. */
+  createYouTubePlayer();
+  window.addEventListener('load', function(){
+    if (!fallbackUsed) { ytListen(); ytCommand('playVideo'); }
   });
-  /* First-tap fallback: if the browser blocked unmuted autoplay,
-     the first tap / key press anywhere starts the song. */
+  window.addEventListener('pageshow', function(){
+    if (fallbackUsed) playFallbackAudio();
+    else ytCommand('playVideo');
+  });
+  document.addEventListener('visibilitychange', function(){
+    if (document.hidden) return;
+    if (fallbackUsed) playFallbackAudio();
+    else ytCommand('playVideo');
+  });
+  /* First tap / key press anywhere unmutes and plays at full volume. */
   ['pointerdown', 'click', 'keydown'].forEach(function(ev){
     document.addEventListener(ev, function(){ startSong(); }, { passive: true });
   });
